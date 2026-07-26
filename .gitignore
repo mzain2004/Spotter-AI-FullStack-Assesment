@@ -26,3 +26,6 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Production secrets
+backend/.env.production
