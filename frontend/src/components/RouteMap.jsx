@@ -17,24 +17,19 @@ function ChangeView({ bounds }) {
 const createCustomIcon = (type) => {
   let color = '#3b82f6'; // blue default
   let label = 'C';
-  let iconSvg = '';
 
   if (type === 'current') {
     color = '#3b82f6'; // Blue
     label = 'START';
-    iconSvg = `<circle cx="12" cy="12" r="6" fill="${color}" />`;
   } else if (type === 'pickup') {
     color = '#10b981'; // Emerald Green
     label = 'PICKUP';
-    iconSvg = `<path d="M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5" stroke="${color}" stroke-width="2" fill="none"/>`;
   } else if (type === 'dropoff') {
     color = '#ef4444'; // Rose Red
     label = 'DROPOFF';
-    iconSvg = `<path d="M12 22s-8-4.5-8-11.8A8 8 0 0 1 12 2a8 8 0 0 1 8 8.2c0 7.3-8 11.8-8 11.8z" fill="${color}"/>`;
   } else if (type === 'fuel') {
     color = '#f59e0b'; // Amber
     label = 'FUEL';
-    iconSvg = `<path d="M3 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18" stroke="${color}" stroke-width="2" fill="none"/>`;
   }
 
   const html = `
