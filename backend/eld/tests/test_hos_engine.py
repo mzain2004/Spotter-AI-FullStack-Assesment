@@ -1,3 +1,5 @@
+import random
+
 from django.test import TestCase
 from eld.services.hos_engine import (
     calculate_hos_plan,
@@ -97,3 +99,39 @@ class HOSEngineTestCase(TestCase):
         )
         for log in res["daily_logs"]:
             self.assertEqual(log["totals"]["total"], 24.0)
+
+    def test_trips_that_used_to_run_forever(self):
+        """A rounding error of less than a second must not count as time left to drive."""
+        for trip in [(46.0, 906.23, 1983.48), (10.0, 2471.09, 2184.09), (45.5, 648.36, 2870.42)]:
+            self.assertGreater(calculate_hos_plan(*trip)["total_days"], 1)
+
+    def test_no_random_trip_breaks_a_rule(self):
+        rng = random.Random(1)
+        for _ in range(2000):
+            cycle, miles = rng.uniform(0, 70), (rng.uniform(0, 2500), rng.uniform(0, 3000))
+            plan = calculate_hos_plan(cycle, *miles)
+            duty = driving = since_break = 0.0
+            driven = 0.0
+            clock = 0.0
+            for event in plan["events"]:
+                self.assertAlmostEqual(event["start"], clock, places=6)
+                clock = event["end"]
+                hours = event["duration"]
+                if event["status"] == OFF_DUTY:
+                    if hours >= 34:
+                        cycle = 0.0
+                    duty = driving = since_break = 0.0
+                    continue
+                duty += hours
+                cycle += hours
+                if event["status"] == DRIVING:
+                    driving += hours
+                    since_break += hours
+                    driven += hours * 55
+                    # The limits are on driving. Finishing a fuel stop after them is allowed
+                    self.assertLess(max(duty - 14, driving - 11, since_break - 8, cycle - 70), 0.001)
+                else:
+                    since_break = 0.0
+            self.assertAlmostEqual(driven, sum(miles), delta=0.1)
+            for log in plan["daily_logs"]:
+                self.assertEqual(log["totals"]["total"], 24.0)

@@ -1,90 +1,72 @@
+"""Finds the road between places, with the OSRM demo server."""
+
+from math import asin, cos, radians, sin, sqrt
+
 import requests
-import math
+
+from eld.services.errors import NoRoute, ServiceDown
 
 METERS_TO_MILES = 0.000621371
+URL = "https://router.project-osrm.org/route/v1/driving/"
 
-def get_route(coords: list[tuple[float, float]]) -> dict:
-    """
-    Calls OSRM routing engine with waypoints [current, pickup, dropoff].
-    coords format: [(lat1, lon1), (lat2, lon2), (lat3, lon3)]
-    Returns route data with total_miles, leg1_miles, leg2_miles, and GeoJSON geometry [[lat, lon], ...].
-    """
-    if len(coords) < 3:
-        raise ValueError("Routing requires 3 coordinates: current, pickup, and dropoff.")
-    
-    # Format OSRM coordinates: lon,lat;lon,lat;lon,lat
-    waypoint_str = ";".join([f"{lon},{lat}" for lat, lon in coords])
-    url = f"https://router.project-osrm.org/route/v1/driving/{waypoint_str}?overview=full&geometries=geojson&steps=true"
-    
-    headers = {
-        "User-Agent": "spotter-eld-app/1.0"
-    }
-    
+Point = tuple[float, float]
+
+
+def _points(geometry: dict) -> list[list[float]]:
+    # OSRM uses [lon, lat] and the map uses [lat, lon]
+    return [[lat, lon] for lon, lat in geometry["coordinates"]]
+
+
+def _leg_points(leg: dict) -> list[list[float]]:
+    return [point for step in leg["steps"] for point in _points(step["geometry"])]
+
+
+def get_route(coords: list[Point]) -> dict:
+    """The road from the current place to the pickup and on to the dropoff, as (lat, lon)."""
+    waypoints = ";".join(f"{lon},{lat}" for lat, lon in coords)
     try:
-        response = requests.get(url, headers=headers, timeout=15)
-        response.raise_for_status()
+        response = requests.get(
+            URL + waypoints,
+            params={"overview": "full", "geometries": "geojson", "steps": "true"},
+            headers={"User-Agent": "spotter-eld-app/1.0"},
+            timeout=15,
+        )
+        # OSRM answers 400 with a reason when there is no road
         data = response.json()
-        
-        if data.get("code") != "Ok" or not data.get("routes"):
-            raise ValueError("Could not find a valid driving route between the specified locations.")
-        
-        route = data["routes"][0]
-        legs = route.get("legs", [])
-        
-        if len(legs) < 2:
-            raise ValueError("Invalid route response from routing service.")
-        
-        leg1_meters = legs[0]["distance"]
-        leg2_meters = legs[1]["distance"]
-        
-        leg1_miles = leg1_meters * METERS_TO_MILES
-        leg2_miles = leg2_meters * METERS_TO_MILES
-        total_miles = leg1_miles + leg2_miles
-        
-        # OSRM returns coordinates as [lon, lat]. Convert to [lat, lon] for Leaflet
-        raw_coords = route.get("geometry", {}).get("coordinates", [])
-        full_geometry = [[pt[1], pt[0]] for pt in raw_coords]
-        
-        # Extract leg geometries if steps/annotation exist or slice full_geometry
-        # OSRM leg annotation/geometry
-        leg1_coords = []
-        leg2_coords = []
-        
-        # Extract from steps
-        for step in legs[0].get("steps", []):
-            for pt in step.get("geometry", {}).get("coordinates", []):
-                leg1_coords.append([pt[1], pt[0]])
-        
-        for step in legs[1].get("steps", []):
-            for pt in step.get("geometry", {}).get("coordinates", []):
-                leg2_coords.append([pt[1], pt[0]])
-                
-        if not leg1_coords:
-            leg1_coords = full_geometry[:len(full_geometry)//2]
-        if not leg2_coords:
-            leg2_coords = full_geometry[len(full_geometry)//2:]
+        if data.get("code") in {"NoRoute", "NoSegment"}:
+            raise NoRoute("There is no road between these places.")
+        response.raise_for_status()
+    except requests.RequestException as error:
+        raise ServiceDown("The route service is not answering. Try again in a minute.") from error
 
-        return {
-            "total_miles": round(total_miles, 2),
-            "leg1_miles": round(leg1_miles, 2),
-            "leg2_miles": round(leg2_miles, 2),
-            "geometry": full_geometry,
-            "leg1_geometry": leg1_coords,
-            "leg2_geometry": leg2_coords
-        }
-    except requests.RequestException as e:
-        raise ValueError(f"Routing service connection error: {str(e)}")
+    route = data["routes"][0]
+    leg1, leg2 = route["legs"]
+    leg1_miles = round(leg1["distance"] * METERS_TO_MILES, 2)
+    leg2_miles = round(leg2["distance"] * METERS_TO_MILES, 2)
+    return {
+        "total_miles": round(leg1_miles + leg2_miles, 2),
+        "leg1_miles": leg1_miles,
+        "leg2_miles": leg2_miles,
+        "geometry": _points(route["geometry"]),
+        "leg1_geometry": _leg_points(leg1),
+        "leg2_geometry": _leg_points(leg2),
+    }
 
-def interpolate_stop_location(geometry: list[tuple[float, float] | list[float]], target_mileage_ratio: float) -> tuple[float, float]:
-    """
-    Interpolates a lat/lon point along full route geometry given target_mileage_ratio (0.0 to 1.0).
-    """
-    if not geometry:
-        return (0.0, 0.0)
-    if target_mileage_ratio <= 0.0:
-        return (geometry[0][0], geometry[0][1])
-    if target_mileage_ratio >= 1.0:
-        return (geometry[-1][0], geometry[-1][1])
-    
-    idx = int(target_mileage_ratio * (len(geometry) - 1))
-    return (geometry[idx][0], geometry[idx][1])
+
+def _distance(a: Point, b: Point) -> float:
+    """The distance over the globe, as an angle. Only used to compare distances."""
+    lat1, lon1, lat2, lon2 = map(radians, (*a, *b))
+    h = sin((lat2 - lat1) / 2) ** 2 + cos(lat1) * cos(lat2) * sin((lon2 - lon1) / 2) ** 2
+    return 2 * asin(sqrt(h))
+
+
+def point_along(geometry: list[Point], share: float) -> Point:
+    """The point after this share (0 to 1) of the road."""
+    lengths = [_distance(a, b) for a, b in zip(geometry, geometry[1:])]
+    left = sum(lengths) * share
+    for a, b, length in zip(geometry, geometry[1:], lengths):
+        if length and left <= length:
+            part = left / length
+            return a[0] + (b[0] - a[0]) * part, a[1] + (b[1] - a[1]) * part
+        left -= length
+    return tuple(geometry[-1])

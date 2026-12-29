@@ -1,124 +1,70 @@
-# 🚚 Spotter AI — Commercial Driver ELD HOS Trip Planner & Daily Log Sheet Generator
+# Spotter ELD trip planner
 
-Spotter AI ELD is a full-stack web application engineered specifically for commercial truck drivers and fleet managers. It takes 4 trip inputs (Current Location, Pickup Location, Dropoff Location, and Accumulated 70hr/8-day Cycle Hours) and automatically computes a fully compliant FMCSA Hours of Service (HOS) schedule, generates real-time route geometry with rest/fuel stop markers, and renders authentic digital SVG FMCSA Daily Log Sheets (paper ELD grid).
+Plans a truck trip within the US hours-of-service rules. Enter where you are, the pickup, the dropoff and the hours you have already used, and you get the route with every fuel stop, break and rest on it, and a filled-in log sheet for each day that you can print.
 
----
+- **Backend**: Python 3.12, Django 6 and Django REST Framework
+- **Frontend**: React, TypeScript, Vite and Leaflet
+- **Maps**: places from OpenStreetMap's Nominatim, roads from the OSRM demo server. Neither needs a key, and both ask for light use.
 
-## ✨ Features
+## The rules it follows
 
-- **4-Field Stateless Planning**: Input current location, pickup location, dropoff location, and current cycle hours used.
-- **Geocoding & Routing Integration**:
-  - OpenStreetMap Nominatim API for geocoding location strings into precise lat/lon coordinates.
-  - OSRM Routing Engine for route geometry and leg mileage calculation.
-- **FMCSA 70hr / 8-Day HOS Simulation Engine**:
-  - **11-Hour Driving Limit**: Requires mandatory 10-hour consecutive off-duty reset when exceeded.
-  - **14-Hour On-Duty Window**: Enforces 10-hour off-duty reset when the 14-hour window lapses.
-  - **8-Hour Driving Break Rule**: Triggers mandatory 30-minute rest break after 8 cumulative driving hours.
-  - **1,000-Mile Fuel Stop Rule**: Inserts 30-minute on-duty fuel stops at least every 1,000 miles.
-  - **34-Hour Cycle Restart**: Triggers a 34-hour off-duty restart when the 70-hour accumulated cycle limit is reached.
-  - **55 mph Speed Baseline**: Standardized speed calculation across all legs.
-  - **1-Hour Pickup & Dropoff**: Automatically logs 1 hour on-duty at pickup and 1 hour on-duty at dropoff.
-  - **24-Hour Calendar Day Splitting**: Automatically splits duty events across midnight boundaries so every daily log sheet sums to exactly 24.0 hours.
-- **Interactive Leaflet Route Map**:
-  - Custom color-coded pin markers (Start, Pickup, Fuel, Dropoff).
-  - Multi-leg route polyline visualization with auto-fit bounds and popups.
-- **SVG FMCSA Daily Log Sheets**:
-  - Authentic 4-row paper ELD grid layout (Off Duty, Sleeper Berth, Driving, On Duty Not Driving).
-  - Pen-up/pen-down continuous duty status lines with vertical connectors.
-  - Hourly gridlines, minor 15-minute tick marks, and 24.0 hr status hour totals.
-  - Remarks timeline detailing location and duty status change timestamps.
-- **Modern UI/UX**: Dark mode aesthetic, glassmorphic containers, smooth micro-interactions, responsive design, and quick preset demo buttons.
+| Limit | What happens then |
+| --- | --- |
+| 11 hours of driving | 10-hour rest |
+| 14 hours on duty | 10-hour rest |
+| 8 hours of driving without a break | 30-minute break. A pickup or fuel stop counts as one |
+| 70 hours on duty in 8 days | 34-hour restart |
+| 1,000 miles on one tank | 30-minute fuel stop |
 
----
+Pickup and dropoff take an hour each. The planner assumes 55 mph, a full tank and a start at midnight. It doesn't know about traffic, truck routes, parking, split sleeper berth or adverse conditions, so it is a planning aid and not a certified logging device.
 
-## 🛠️ Technology Stack
-
-- **Backend**: Python 3.11+, Django 6.0+, Django REST Framework, Django CORS Headers, Requests.
-- **Frontend**: React 18+, Vite, Leaflet.js & React-Leaflet, Lucide React (Icons), Vanilla CSS3 (Glassmorphism design system).
-- **External Services**:
-  - Geocoding: OpenStreetMap Nominatim (`https://nominatim.openstreetmap.org`)
-  - Routing: OSRM Public Demo Server (`https://router.project-osrm.org`)
-
----
-
-## 🚀 Getting Started Locally
-
-### Prerequisites
-- **Python 3.11+** installed
-- **Node.js 18+** and **npm** installed
-
----
-
-### 1. Backend Setup (Django REST Framework)
+## Run it
 
 ```bash
-# Navigate to the backend directory
 cd backend
-
-# Create a virtual environment
 python -m venv venv
-
-# Activate the virtual environment
-# On Windows PowerShell:
-.\venv\Scripts\Activate.ps1
-# On macOS/Linux:
-# source venv/bin/activate
-
-# Install backend dependencies
+source venv/bin/activate      # Windows: .\venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-
-# Run database migrations (if needed)
-python manage.py migrate
-
-# Run unit tests (verify HOS calculation engine)
-python manage.py test eld
-
-# Start the Django backend development server
 python manage.py runserver 8000
 ```
-The backend API will be running at `http://localhost:8000/api/plan-trip/`.
-
----
-
-### 2. Frontend Setup (React + Vite)
 
 ```bash
-# Navigate to the frontend directory
 cd frontend
-
-# Install frontend dependencies
-npm install
-
-# Start the Vite development server
-npm run dev
+npm ci
+npm run dev                   # http://localhost:5173
 ```
-The frontend application will be running at `http://localhost:5173/`.
 
----
+The page asks `http://localhost:8000`. Set `VITE_API_URL` when you build it for another address.
 
-## 🧪 Running Unit Tests
+In production, set `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` for the backend.
 
-The backend includes a suite of HOS simulation engine unit tests covering:
-- Short trips fitting into 1 day without violations.
-- Long trips exceeding 11 driving hours requiring 10-hour rest resets.
-- Driving continuous 8 hours triggering 30-minute rest breaks.
-- High initial cycle hours (e.g. 65+ hrs) forcing early 34-hour restarts.
-- Long trips crossing 1,000-mile fuel thresholds.
-- Verification that all daily log sheets sum to exactly 24.0 hours.
+## Tests
 
-To run tests:
 ```bash
-cd backend
-python manage.py test eld
+cd backend && python manage.py test
+cd frontend && npm run lint && npm test && npm run build
 ```
 
----
+One backend test plans 2,000 random trips and checks that none of them breaks a rule.
 
-## 📡 API Reference
+## How it is put together
 
-### `POST /api/plan-trip/`
+```
+backend/eld/
+  api/                 checks the request and turns errors into answers
+  services/trip.py     puts places, road and rules together
+  services/hos_engine.py   the rules, with one Driver that keeps the clocks
+  services/geocoding.py, routing.py   the two map services
+frontend/src/
+  api.ts               the only file that talks to the backend
+  log.ts               times, and the pen line of the log sheet
+  components/          form, road, map and log sheet
+```
 
-#### Request Payload:
+## API
+
+`POST /api/plan-trip/`
+
 ```json
 {
   "current_location": "Chicago, IL",
@@ -128,73 +74,14 @@ python manage.py test eld
 }
 ```
 
-#### Response Payload (200 OK):
-```json
-{
-  "route": {
-    "geometry": [[41.8781, -87.6298], [39.7684, -86.1581], [39.9612, -82.9988]],
-    "leg1_geometry": [...],
-    "leg2_geometry": [...],
-    "total_miles": 355.71,
-    "leg1_miles": 182.5,
-    "leg2_miles": 173.21,
-    "stops": [
-      {
-        "type": "current",
-        "location": "Chicago, IL",
-        "lat": 41.8781,
-        "lon": -87.6298,
-        "mile_marker": 0.0
-      },
-      {
-        "type": "pickup",
-        "location": "Indianapolis, IN",
-        "lat": 39.7684,
-        "lon": -86.1581,
-        "mile_marker": 182.5
-      },
-      {
-        "type": "dropoff",
-        "location": "Columbus, OH",
-        "lat": 39.9612,
-        "lon": -82.9988,
-        "mile_marker": 355.71
-      }
-    ]
-  },
-  "daily_logs": [
-    {
-      "day_index": 0,
-      "date_label": "Day 1",
-      "totals": {
-        "off_duty": 14.53,
-        "sleeper_berth": 0,
-        "driving": 6.47,
-        "on_duty": 3.0,
-        "total": 24.0
-      },
-      "segments": [
-        {
-          "status": "DRIVING",
-          "start": 0,
-          "end": 3.32,
-          "duration": 3.32,
-          "label": "En Route to Pickup",
-          "location": "Chicago, IL"
-        },
-        ...
-      ]
-    }
-  ],
-  "summary": {
-    "trip_duration_hrs": 9.47,
-    "total_days": 1,
-    "current_cycle_used_hrs": 12.5
-  }
-}
-```
+The answer has:
 
----
+- `route`: the miles, the road as `[lat, lon]` points for each leg, and `stops`. A stop has a `type` (`current`, `pickup`, `dropoff`, `fuel`, `break`, `rest` or `restart`), `location`, `mile_marker`, `lat` and `lon`.
+- `daily_logs`: for each day, the `totals` (always 24 hours together) and the `segments`, with a `status`, `start`, `end`, `duration`, `label` and `location`.
+- `summary`: `trip_duration_hrs`, `total_days`, `current_cycle_used_hrs` and `cycle_hours_at_end`.
 
-## 📄 License
-MIT License. Built for the Spotter AI Technical Assessment.
+Errors come back as `{"error": "..."}`, with 400 when the trip can't be planned and 502 when a map service doesn't answer.
+
+## License
+
+MIT. Built for the Spotter AI technical assessment.
