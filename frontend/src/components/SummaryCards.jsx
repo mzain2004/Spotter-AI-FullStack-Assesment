@@ -1,5 +1,5 @@
 import React from 'react';
-import { Route, Clock, ShieldCheck, Fuel, Calendar, Gauge } from 'lucide-react';
+import { Route, Clock, ShieldCheck, Gauge } from 'lucide-react';
 
 export default function SummaryCards({ route, summary, dailyLogs }) {
   if (!route || !summary) return null;

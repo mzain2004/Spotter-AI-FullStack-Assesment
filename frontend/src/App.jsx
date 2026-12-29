@@ -4,7 +4,7 @@ import TripForm from './components/TripForm';
 import RouteMap from './components/RouteMap';
 import DailyLogSheet from './components/DailyLogSheet';
 import SummaryCards from './components/SummaryCards';
-import { Truck, FileCheck2, Map, ShieldCheck } from 'lucide-react';
+import { Truck, FileCheck2, ShieldCheck } from 'lucide-react';
 import './App.css';
 
 export default function App() {
